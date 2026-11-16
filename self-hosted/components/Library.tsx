@@ -7,6 +7,7 @@ import { uploadDocument } from '../lib/upload';
 import { DataTable } from './DataTable';
 import { FileThumb } from './FileThumb';
 import { FolderTree, ancestorsOf } from './FolderTree';
+import { useAskDialog } from './AskDialog';
 
 type Job = { name: string; step: string; error?: string };
 
@@ -24,6 +25,7 @@ export default function Library({ data, refresh }: { data: Workspace; refresh: (
   const [jobs, setJobs] = useState<Job[]>([]); const [busy, setBusy] = useState(false);
   const [error, setError] = useState(''); const [message, setMessage] = useState(''); const [dragging, setDragging] = useState(false);
   const picker = useRef<HTMLInputElement>(null); const versionPicker = useRef<HTMLInputElement>(null); const versionTarget = useRef<LibraryDocument | null>(null);
+  const [ask, askDialog] = useAskDialog();
   const folders = data.folders;
   const current = folders.find(f => f.id === folder) ?? null;
   const uploadStage = stageId || data.stages[0]?.id || '';
@@ -53,16 +55,18 @@ export default function Library({ data, refresh }: { data: Workspace; refresh: (
     if (ok === files.length) setTimeout(() => setJobs([]), 4000);
   }
   async function newFolder() {
-    const name = window.prompt(current ? `New folder inside "${current.name}"` : 'New folder at the top level');
-    if (name?.trim()) await run('createFolder', { name: name.trim(), parentId: folder }, `Folder "${name.trim()}" created.`);
+    const name = await ask({ title: 'New folder', message: current ? `Inside "${current.name}"` : 'At the top level', input: { label: 'Folder name' }, confirmLabel: 'Create folder' });
+    if (name) await run('createFolder', { name, parentId: folder }, `Folder "${name}" created.`);
   }
   async function renameFolder() {
-    if (!current) return; const name = window.prompt('Rename folder', current.name);
-    if (name?.trim() && name.trim() !== current.name) await run('renameFolder', { folderId: current.id, name: name.trim() });
+    if (!current) return;
+    const name = await ask({ title: 'Rename folder', input: { label: 'Folder name', initial: current.name }, confirmLabel: 'Rename' });
+    if (name && name !== current.name) await run('renameFolder', { folderId: current.id, name });
   }
   async function deleteFolder() {
     if (!current) return;
-    if (!window.confirm(`Delete the folder "${current.name}"? Its documents and subfolders move up to ${current.parentId ? `"${folders.find(f => f.id === current.parentId)?.name}"` : 'the top level'}. Nothing is deleted from rooms.`)) return;
+    const target = current.parentId ? `"${folders.find(f => f.id === current.parentId)?.name}"` : 'the top level';
+    if (await ask({ title: `Delete the folder "${current.name}"?`, message: `Its documents and subfolders move up to ${target}. Nothing is deleted from rooms.`, confirmLabel: 'Delete folder', danger: true }) === null) return;
     const parent = current.parentId;
     if (await run('deleteFolder', { folderId: current.id }, `Folder "${current.name}" deleted.`)) setFolder(parent);
   }
@@ -101,12 +105,12 @@ export default function Library({ data, refresh }: { data: Workspace; refresh: (
           <button type="button" className="icon-btn" aria-label={`Upload a new version of ${d.name}`} title="Upload new version" disabled={busy} onClick={() => { versionTarget.current = d; versionPicker.current?.click(); }}><Upload size={16} aria-hidden="true" /></button>
           <button type="button" className="icon-btn danger" aria-label={`Delete ${d.name}`} title="Delete" disabled={busy} onClick={async () => {
             const count = d.huRoomSelections?.length ?? 0;
-            if (window.confirm(`Delete "${d.name}"? It is removed from the library and from ${count} room(s) immediately. Existing discussions stay, without access to the document.`))
+            if (await ask({ title: `Delete "${d.name}"?`, message: `It is removed from the library and from ${count} room(s) immediately. Existing discussions stay, without access to the document.`, confirmLabel: 'Delete document', danger: true }) !== null)
               await run('deleteDocument', { documentId: d.id }, `"${d.name}" was deleted and removed from ${count} room(s).`);
           }}><Trash2 size={16} aria-hidden="true" /></button>
         </span>; } },
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  ], [data, busy, folders]);
+  ], [data, busy, folders, ask]);
 
   return <section className="library">
     <div className="page-head"><div><h1>Documents</h1>
@@ -147,5 +151,6 @@ export default function Library({ data, refresh }: { data: Workspace; refresh: (
           empty={<p className="empty">{folder ? "This folder is empty. Rooms won't show it until it holds a document they can open." : 'No documents at the top level.'}</p>} />
       </div>
     </div>
+    {askDialog}
   </section>;
 }
